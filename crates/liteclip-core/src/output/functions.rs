@@ -108,16 +108,28 @@ pub fn ffmpeg_executable_path() -> PathBuf {
     crate::runtime::resolve_ffmpeg_executable()
 }
 
+#[cfg(feature = "ffmpeg")]
 pub fn remux_fragmented_mp4(input_path: &Path, output_path: &Path, faststart: bool) -> Result<()> {
     crate::output::sdk_ffmpeg_output::remux_fragmented_mp4(input_path, output_path, faststart)
+}
+
+#[cfg(not(feature = "ffmpeg"))]
+pub fn remux_fragmented_mp4(_input_path: &Path, _output_path: &Path, _faststart: bool) -> Result<()> {
+    Err(anyhow::anyhow!("FFmpeg feature not enabled"))
 }
 
 /// Generates a thumbnail for a video file using FFmpeg.
 ///
 /// The thumbnail is saved to `<save_directory>/.cache/<hash>.jpg` where the hash
 /// is computed from the video path, matching the gallery's thumbnail lookup scheme.
+#[cfg(feature = "ffmpeg")]
 pub fn generate_thumbnail(video_path: &Path, save_directory: &Path) -> Result<PathBuf> {
     crate::output::sdk_ffmpeg_output::generate_thumbnail(video_path, save_directory)
+}
+
+#[cfg(not(feature = "ffmpeg"))]
+pub fn generate_thumbnail(_video_path: &Path, _save_directory: &Path) -> Result<PathBuf> {
+    Err(anyhow::anyhow!("FFmpeg feature not enabled"))
 }
 
 #[cfg(test)]

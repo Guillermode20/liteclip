@@ -44,5 +44,7 @@ pub use manager::{init_gui_manager, send_gui_message, show_toast, shutdown_gui, 
 pub mod settings;
 pub use settings::show_settings_gui;
 
+#[cfg(feature = "ffmpeg")]
 pub mod gallery;
+#[cfg(feature = "ffmpeg")]
 pub use gallery::show_gallery_gui;

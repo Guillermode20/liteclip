@@ -7,9 +7,9 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
-use super::{
-    calculate_clip_start_pts, generate_thumbnail, h264_nal_type, hevc_nal_type, Muxer, MuxerConfig,
-};
+use super::{calculate_clip_start_pts, h264_nal_type, hevc_nal_type, Muxer, MuxerConfig};
+#[cfg(feature = "ffmpeg")]
+use super::generate_thumbnail;
 
 const CLIP_VIDEO_CATCH_UP_RETRY_LIMIT: usize = 8;
 const CLIP_VIDEO_CATCH_UP_SLEEP: Duration = Duration::from_millis(125);
@@ -221,8 +221,11 @@ pub fn spawn_clip_saver(
 
         // ── Phase 2: Mux with aggressive cleanup ──
         log_save_memory("before mux", None, Some(snapshot.as_slice()));
+        #[cfg(feature = "ffmpeg")]
         let final_path = Muxer::mux_clip(&output_path, &config, snapshot.as_slice())
             .context("Failed to finalize MP4")?;
+        #[cfg(not(feature = "ffmpeg"))]
+        let final_path = Err::<std::path::PathBuf, _>(anyhow::anyhow!("FFmpeg feature not enabled"))?;
         log_save_memory("after mux", None, Some(snapshot.as_slice()));
 
         // AGGRESSIVE: explicitly free all packet data immediately after mux
@@ -260,16 +263,24 @@ pub fn spawn_clip_saver(
         }
 
         if generate_thumbnail_after_save {
-            debug!("Generating thumbnail for saved clip");
-            log_save_memory("before thumbnail", None, None);
-            match generate_thumbnail(&final_path, &save_directory) {
-                Ok(thumb_path) => {
-                    log_save_memory("after thumbnail", None, None);
-                    info!("Thumbnail generated: {:?}", thumb_path);
+            #[cfg(feature = "ffmpeg")]
+            {
+                debug!("Generating thumbnail for saved clip");
+                log_save_memory("before thumbnail", None, None);
+                match generate_thumbnail(&final_path, &save_directory) {
+                    Ok(thumb_path) => {
+                        log_save_memory("after thumbnail", None, None);
+                        info!("Thumbnail generated: {:?}", thumb_path);
+                    }
+                    Err(e) => {
+                        warn!("Failed to generate thumbnail: {}", e);
+                    }
                 }
-                Err(e) => {
-                    warn!("Failed to generate thumbnail: {}", e);
-                }
+            }
+            #[cfg(not(feature = "ffmpeg"))]
+            {
+                let _ = (&final_path, &save_directory);
+                warn!("Thumbnail generation requires ffmpeg feature");
             }
         } else {
             info!(

@@ -83,14 +83,6 @@ use std::thread;
 use std::time::Instant;
 use tracing::{error, info, warn};
 
-#[derive(Debug, Clone)]
-pub struct VideoFileMetadata {
-    pub duration_secs: f64,
-    pub width: u32,
-    pub height: u32,
-    pub has_audio: bool,
-    pub fps: f64,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimeRange {

@@ -32,7 +32,7 @@ impl Hotkey {
 
     /// Parse hotkey from string (e.g., "Alt+F9")
     pub fn from_str(s: &str, id: i32) -> Result<Self> {
-        let (modifiers, key) = super::msg_loop::parse_hotkey(s)?;
+        let (modifiers, key) = super::win32::parse_hotkey(s)?;
         Ok(Self::new(modifiers, key, id))
     }
 }

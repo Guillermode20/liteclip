@@ -51,7 +51,7 @@ fn validate_hotkey(hotkey: &str) -> Result<(), String> {
     if hotkey.trim().is_empty() {
         return Err("Hotkey cannot be empty".to_string());
     }
-    crate::platform::msg_loop::parse_hotkey(hotkey)
+    crate::platform::parse_hotkey(hotkey)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

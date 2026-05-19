@@ -1,33 +1,13 @@
-//! Game Detection
+//! Game/Application Detection
 //!
-//! This module provides functionality for detecting running games on the system.
-//! Game detection is used to organize saved clips by game name.
+//! Detects the currently focused application for organizing saved clips.
 //!
-//! # How It Works
+//! ## Windows
+//! Uses Win32 `GetForegroundWindow`, `GetWindowThreadProcessId`, etc.
 //!
-//! The detector periodically scans running processes and matches them against
-//! known game executables. When a game is detected, clips are saved in a
-//! subdirectory named after the game.
-//!
-//! # Key Types
-//!
-//! - [`GameDetector`] - Main detector instance
-//! - [`DetectedApp`] - Information about a detected application
-//!
-//! # Example
-//!
-//! ```no_run
-//! use liteclip::detection::GameDetector;
-//!
-//! let detector = GameDetector::new();
-//! detector.start();
-//!
-//! // Later, check if a game is running
-//! let app = detector.get_detected_app();
-//! if app.is_game {
-//!     println!("Detected game: {}", app.folder_name);
-//! }
-//! ```
+//! ## Linux
+//! Polls `/proc/<pid>/comm` and `/proc/<pid>/exe` for the foreground app.
+//! Uses `XGetInputFocus` (X11) or DBus portal (Wayland) to detect focus.
 
 pub mod game;
 

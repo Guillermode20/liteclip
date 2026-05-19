@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use tracing::{debug, error, warn};
 
 use crate::capture::audio::level_monitor::{calculate_levels_stereo_bytes, AudioLevelMonitor};
-use crate::capture::audio::mic::WasapiMicConfig;
 use crate::capture::audio::mixer::AudioMixer;
-use crate::capture::audio::system::WasapiSystemConfig;
-use crate::capture::audio::{WasapiMicCapture, WasapiSystemCapture};
+use crate::capture::audio::wasapi::mic::WasapiMicConfig;
+use crate::capture::audio::wasapi::system::WasapiSystemConfig;
+use crate::capture::audio::wasapi::{WasapiMicCapture, WasapiSystemCapture};
 use crate::config::AudioConfig;
 use crate::encode::EncodedPacket;
 

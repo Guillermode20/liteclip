@@ -47,6 +47,7 @@ pub mod sdk_export;
 #[cfg(feature = "ffmpeg")]
 pub mod sdk_ffmpeg_output;
 pub mod types;
+#[cfg(feature = "ffmpeg")]
 pub mod video_file;
 
 pub use companion_cache::hash_main_video_path;
@@ -56,9 +57,10 @@ pub use functions::{
     h264_nal_type, hevc_nal_type,
 };
 pub use saver::{spawn_clip_saver, SKIP_THUMBNAIL_ENV};
-pub use types::{Muxer, MuxerConfig};
+pub use types::{Muxer, MuxerConfig, VideoFileMetadata};
+#[cfg(feature = "ffmpeg")]
 pub use video_file::{
     estimate_export_bitrates, extract_preview_frame, probe_video_file, spawn_clip_export,
     ClipExportPhase, ClipExportRequest, ClipExportUpdate, CropRect, ExportBitrateEstimate,
-    ExportContainerFormat, TimeRange, VideoFileMetadata,
+    ExportContainerFormat, TimeRange,
 };

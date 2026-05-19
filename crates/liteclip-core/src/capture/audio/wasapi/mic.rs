@@ -254,7 +254,7 @@ impl WasapiMicCapture {
                             "Requested microphone device '{}' not available ({}); falling back to default capture endpoint",
                             id, e
                         );
-                        crate::capture::audio::device_info::log_all_capture_devices(&enumerator);
+                        crate::capture::audio::wasapi::device_info::log_all_capture_devices(&enumerator);
                         unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) }.context(
                             "Failed to get fallback default microphone device after specific endpoint lookup failed",
                         )?
@@ -266,7 +266,7 @@ impl WasapiMicCapture {
         };
 
         // Log which device was selected
-        crate::capture::audio::device_info::log_device("Selected microphone device", &device);
+        crate::capture::audio::wasapi::device_info::log_device("Selected microphone device", &device);
 
         let audio_client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
             .context("Failed to activate IAudioClient for microphone")?;

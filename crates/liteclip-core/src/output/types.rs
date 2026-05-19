@@ -1,10 +1,24 @@
 #[cfg(feature = "ffmpeg")]
 use super::functions::{h264_nal_type, hevc_nal_type};
+#[cfg(feature = "ffmpeg")]
 use super::mp4::FfmpegMuxer;
 use crate::encode::{EncodedPacket, StreamType};
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
+
+/// Metadata about a video file (duration, resolution, etc.).
+///
+/// Extracted from FFmpeg probe or from known encode parameters.
+/// This type is available even without the `ffmpeg` feature.
+#[derive(Debug, Clone)]
+pub struct VideoFileMetadata {
+    pub duration_secs: f64,
+    pub width: u32,
+    pub height: u32,
+    pub has_audio: bool,
+    pub fps: f64,
+}
 
 pub struct Muxer;
 

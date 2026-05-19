@@ -1,6 +1,6 @@
 use crate::{
     buffer::ReplayBuffer,
-    capture::audio::{AudioLevelMonitor, WasapiAudioManager},
+    capture::audio::{AudioLevelMonitor, AudioMixer, PlatformAudioManager},
     config::Config,
 };
 use anyhow::{Context, Result};
@@ -106,7 +106,7 @@ impl Drop for AudioForwardHandle {
 /// forward handle (for thread lifecycle management).
 pub struct AudioCaptureResult {
     /// Audio capture manager
-    pub manager: WasapiAudioManager,
+    pub manager: PlatformAudioManager,
     /// Handle for the forwarding thread (None if audio disabled)
     pub forward_handle: Option<AudioForwardHandle>,
 }
@@ -137,14 +137,14 @@ pub fn start_audio_capture(
 ) -> Result<AudioCaptureResult> {
     if !config.audio.capture_system && !config.audio.capture_mic {
         // Audio disabled - return manager without forwarding thread
-        let manager = WasapiAudioManager::new()?;
+        let manager = PlatformAudioManager::new()?;
         return Ok(AudioCaptureResult {
             manager,
             forward_handle: None,
         });
     }
 
-    let mut audio_manager = WasapiAudioManager::with_level_monitor(level_monitor)
+    let mut audio_manager = PlatformAudioManager::with_level_monitor(level_monitor)
         .context("Failed to create audio manager")?;
     audio_manager
         .start(&config.audio)

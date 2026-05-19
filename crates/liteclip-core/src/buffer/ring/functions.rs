@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-/// Returns the Windows QueryPerformanceCounter (QPC) frequency.
+/// Returns the QPC frequency (Windows) or a monotonic clock frequency (Linux).
 ///
 /// This frequency is used to convert high-resolution hardware timestamps
 /// into seconds or standard media timebases. The value is cached after
@@ -10,12 +10,20 @@ use std::sync::OnceLock;
 pub fn qpc_frequency() -> i64 {
     static FREQ: OnceLock<i64> = OnceLock::new();
     *FREQ.get_or_init(|| {
-        let mut freq = 10_000_000i64;
-        unsafe {
-            windows::Win32::System::Performance::QueryPerformanceFrequency(&mut freq)
-                .expect("QueryPerformanceFrequency should never fail on supported Windows");
+        #[cfg(windows)]
+        {
+            let mut freq = 10_000_000i64;
+            unsafe {
+                windows::Win32::System::Performance::QueryPerformanceFrequency(&mut freq)
+                    .expect("QueryPerformanceFrequency should never fail on supported Windows");
+            }
+            freq
         }
-        freq
+        #[cfg(not(windows))]
+        {
+            // Linux: use CLOCK_MONOTONIC frequency (always 1,000,000,000 = 1GHz nanosecond ticks)
+            1_000_000_000i64
+        }
     })
 }
 

@@ -1,9 +1,9 @@
 [package]
 name = "liteclip"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
-description = "Lightweight Windows screen recorder with replay buffer, hardware-accelerated encoding, and built-in clip editor"
+description = "Lightweight screen recorder with replay buffer, hardware-accelerated encoding, and built-in clip editor"
 repository = "https://github.com/Guillermode20/liteclip-recorder"
 homepage = "https://github.com/Guillermode20/liteclip-recorder"
 documentation = "https://github.com/Guillermode20/liteclip-recorder#readme"
@@ -12,7 +12,7 @@ default-run = "liteclip"
 [features]
 default = ["ffmpeg"]
 # Forward to engine; gallery also uses ffmpeg-next directly when this is on.
-ffmpeg = ["liteclip-core/ffmpeg"]
+ffmpeg = ["liteclip-core/ffmpeg", "dep:ffmpeg-next"]
 # Update checker (enables ureq dependency)
 updater = ["dep:ureq"]
 
@@ -37,8 +37,15 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 
 # Windows APIs (main, platform, detection)
+[target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_JobObjects", "Win32_System_Registry"] }
 
+# Linux dependencies
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["allow-unsafe-code", "xinput", "xkb", "xcursor"] }
+zbus = { version = "5", features = ["tokio"] }
+
+# Shared dependencies (both platforms) — continued
 # Utilities
 chrono = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "ico"] }
@@ -54,7 +61,7 @@ winit = "0.30"
 rayon = "1.11.0"
 rodio = "0.20"
 rustc-hash = "2.0"
-ffmpeg-next = { version = "7.1.0", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"] }
+ffmpeg-next = { version = "7.1.0", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"], optional = true }
 
 # Update checker (optional, enabled via "updater" feature)
 ureq = { version = "3", features = ["json"], optional = true }
@@ -92,6 +99,7 @@ strip = true
 [build-dependencies]
 ico = "0.4"
 image = { version = "0.25", default-features = false, features = ["ico"] }
+[target.'cfg(windows)'.build-dependencies]
 winres = "0.1"
 
 [dev-dependencies]

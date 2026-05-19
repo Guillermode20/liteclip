@@ -13,8 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::Sender as TokioSender;
 use tracing::warn;
-#[cfg(target_os = "windows")]
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 use winit::event_loop::{EventLoop, EventLoopProxy};
 
 pub enum GuiMessage {
@@ -186,8 +184,12 @@ impl GuiManagerState {
 }
 
 fn get_toast_window_pos_for_size(size: [f32; 2]) -> [f32; 2] {
-    #[cfg(target_os = "windows")]
+    // Get screen dimensions from the monitor
+    // On Windows, we try to get the actual monitor size
+    // On Linux, we fall back to reasonable defaults
+    #[cfg(windows)]
     {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
         let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(0) as f32;
         let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(0) as f32;
 
@@ -197,8 +199,10 @@ fn get_toast_window_pos_for_size(size: [f32; 2]) -> [f32; 2] {
         ]
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(windows))]
     {
+        // Default top-right positioning
+        // egui/winit will handle monitor detection at runtime
         [TOAST_WINDOW_MARGIN[0], TOAST_WINDOW_MARGIN[1]]
     }
 }
@@ -206,13 +210,20 @@ fn get_toast_window_pos_for_size(size: [f32; 2]) -> [f32; 2] {
 #[derive(Clone, Copy, Debug)]
 struct GuiActivityState {
     settings_open: bool,
+    #[cfg(feature = "ffmpeg")]
     gallery_open: bool,
     has_toasts: bool,
 }
 
 impl GuiActivityState {
+    #[cfg(feature = "ffmpeg")]
     fn is_truly_idle(self) -> bool {
         !self.settings_open && !self.gallery_open && !self.has_toasts
+    }
+
+    #[cfg(not(feature = "ffmpeg"))]
+    fn is_truly_idle(self) -> bool {
+        !self.settings_open && !self.has_toasts
     }
 }
 
@@ -301,6 +312,7 @@ struct GuiManagerApp {
     rx: Arc<Mutex<Receiver<GuiMessage>>>,
     pending_messages: VecDeque<GuiMessage>,
     settings: Arc<Mutex<Option<crate::gui::settings::SettingsApp>>>,
+    #[cfg(feature = "ffmpeg")]
     gallery: Arc<Mutex<Option<crate::gui::gallery::GalleryApp>>>,
     settings_open_flag: Arc<AtomicBool>,
     gallery_open_flag: Arc<AtomicBool>,
@@ -346,6 +358,7 @@ impl GuiManagerApp {
             rx,
             pending_messages: VecDeque::from([first_msg]),
             settings: Arc::new(Mutex::new(None)),
+            #[cfg(feature = "ffmpeg")]
             gallery: Arc::new(Mutex::new(None)),
             settings_open_flag: Arc::new(AtomicBool::new(false)),
             gallery_open_flag: Arc::new(AtomicBool::new(false)),
@@ -409,6 +422,7 @@ impl GuiManagerApp {
     fn activity_state(&self) -> GuiActivityState {
         GuiActivityState {
             settings_open: self.settings_open_flag.load(Ordering::Acquire),
+            #[cfg(feature = "ffmpeg")]
             gallery_open: self.gallery_open_flag.load(Ordering::Acquire),
             has_toasts: !self.toasts.is_empty(),
         }
@@ -473,8 +487,11 @@ impl eframe::App for GuiManagerApp {
                         self.settings_open_flag.store(true, Ordering::Release);
                     }
                     GuiMessage::ShowGallery(tx, config) => {
-                        *self.gallery.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(crate::gui::gallery::GalleryApp::new(&config, tx));
+                        #[cfg(feature = "ffmpeg")]
+                        {
+                            *self.gallery.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(crate::gui::gallery::GalleryApp::new(&config, tx));
+                        }
                         self.gallery_open_flag.store(true, Ordering::Release);
                     }
                     GuiMessage::Toast(kind, message) => {
@@ -551,33 +568,36 @@ impl eframe::App for GuiManagerApp {
             },
         );
 
-        let gallery_content = self.gallery.clone();
-        let gallery_flag = self.gallery_open_flag.clone();
-        ctx.show_viewport_deferred(
-            egui::ViewportId::from_hash_of("gallery"),
-            egui::ViewportBuilder::default()
-                .with_title("LiteClip Clip & Compress")
-                .with_inner_size([1280.0, 820.0])
-                .with_resizable(true)
-                .with_min_inner_size([720.0, 520.0])
-                .with_visible(self.gallery_open_flag.load(Ordering::Acquire)),
-            move |ctx, class| {
-                if class == egui::ViewportClass::Embedded {
-                    return;
-                }
-
-                let mut lock = gallery_content.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(gallery) = lock.as_mut() {
-                    let mut is_open = true;
-                    gallery.update(ctx, &mut is_open);
-                    if ctx.input(|i| i.viewport().close_requested()) {
-                        gallery.release_all_gui_resources();
-                        *lock = None;
-                        gallery_flag.store(false, Ordering::Release);
+        #[cfg(feature = "ffmpeg")]
+        {
+            let gallery_content = self.gallery.clone();
+            let gallery_flag = self.gallery_open_flag.clone();
+            ctx.show_viewport_deferred(
+                egui::ViewportId::from_hash_of("gallery"),
+                egui::ViewportBuilder::default()
+                    .with_title("LiteClip Clip & Compress")
+                    .with_inner_size([1280.0, 820.0])
+                    .with_resizable(true)
+                    .with_min_inner_size([720.0, 520.0])
+                    .with_visible(self.gallery_open_flag.load(Ordering::Acquire)),
+                move |ctx, class| {
+                    if class == egui::ViewportClass::Embedded {
+                        return;
                     }
-                }
-            },
-        );
+
+                    let mut lock = gallery_content.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(gallery) = lock.as_mut() {
+                        let mut is_open = true;
+                        gallery.update(ctx, &mut is_open);
+                        if ctx.input(|i| i.viewport().close_requested()) {
+                            gallery.release_all_gui_resources();
+                            *lock = None;
+                            gallery_flag.store(false, Ordering::Release);
+                        }
+                    }
+                },
+            );
+        }
 
         let now = Instant::now();
 
@@ -618,6 +638,7 @@ mod tests {
     /// - No settings window is open
     /// - No gallery window is open
     /// - No toasts are visible
+    #[cfg(feature = "ffmpeg")]
     #[test]
     fn test_idle_detection_logic() {
         let is_idle = GuiActivityState {

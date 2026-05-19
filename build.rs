@@ -64,7 +64,7 @@ fn save_hash_cache(path: &std::path::Path, hashes: &HashMap<String, u64>) {
     let _ = fs::write(path, content);
 }
 
-/// `ffmpeg-next` links `FFmpeg` DLLs dynamically on Windows. The loader must find them next to the
+/// On Windows: `ffmpeg-next` links `FFmpeg` DLLs dynamically. The loader must find them next to the
 /// `.exe` or on `PATH`, otherwise the process exits with **`STATUS_DLL_NOT_FOUND` (0xc0000135)**
 /// before `main`.
 ///
@@ -196,6 +196,7 @@ Add FFmpeg shared libraries there (or set FFMPEG_DIR) to fix 0xc0000135 at start
 #[cfg(not(windows))]
 fn copy_runtime_dlls() {}
 
+#[cfg(windows)]
 fn generate_windows_icon(source: &str, output: &PathBuf) {
     let image = image::open(source).expect("failed to open logo.ico for windows icon generation");
     let rgba = image.into_rgba8();
@@ -216,10 +217,13 @@ fn generate_windows_icon(source: &str, output: &PathBuf) {
         .expect("failed to write generated windows icon");
 }
 
+#[cfg(not(windows))]
+fn generate_windows_icon(_source: &str, _output: &PathBuf) {}
+
 fn main() {
     copy_runtime_dlls();
 
-    // Windows-specific linking
+    // Windows-specific linking and resource embedding
     #[cfg(windows)]
     {
         let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
@@ -244,6 +248,15 @@ fn main() {
                 .expect("generated icon path must be valid utf-8"),
         );
         res.compile().unwrap();
+    }
+
+    // Linux: pkg-config checks for system libraries
+    #[cfg(target_os = "linux")]
+    {
+        // Check for ALSA (used for audio capture)
+        println!("cargo:rustc-link-lib=asound");
+        // libxdo for tray-icon on Linux
+        println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
     }
 
     println!("cargo:rerun-if-changed=logo.ico");

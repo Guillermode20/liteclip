@@ -10,20 +10,18 @@
 //!
 //! 1. Initialize FFmpeg libraries
 //! 2. Set up logging via tracing
-//! 3. Configure Windows timer resolution for precise frame timing
-//! 4. Create a job object for child process management
-//! 5. Load configuration from `%APPDATA%\liteclip\liteclip.toml`
-//! 6. Initialize application state and recording pipeline
-//! 7. Spawn platform thread for hotkeys and tray
-//! 8. Enter main event loop
+//! 3. Load configuration
+//! 4. Initialize application state and recording pipeline
+//! 5. Spawn platform thread for hotkeys and tray
+//! 6. Enter main event loop
 //!
 //! # Threading Model
 //!
 //! - **Main Thread**: Tokio runtime drives the tray/hotkey event loop and config I/O.
 //!   Pipeline start/stop/health runs on the **blocking thread pool** via
 //!   `tokio::task::spawn_blocking` so encoder thread joins do not block async workers.
-//! - **Platform Thread**: Windows message loop for hotkeys and tray
-//! - **Capture Thread**: DXGI frame acquisition (spawned by pipeline)
+//! - **Platform Thread**: Platform-specific message loop for hotkeys and tray
+//! - **Capture Thread**: Frame acquisition (spawned by pipeline)
 //! - **Encode Thread**: Video/audio encoding (spawned by pipeline)
 //!
 //! # Exit Handling
@@ -45,7 +43,6 @@ use liteclip::{
     detection::GameDetector,
 };
 use std::env;
-use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,8 +51,14 @@ use tracing::{error, info, warn};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+#[cfg(windows)]
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
+
 const CONFIG_SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 
 /// Run a fallible synchronous operation on `AppState` without blocking Tokio worker threads.
@@ -93,29 +96,9 @@ where
 }
 
 /// Application entry point.
-///
-/// Initializes and runs the LiteClip application. The function:
-///
-/// 1. Initializes FFmpeg libraries for encoding/muxing
-/// 2. Configures environment variables for Vulkan/FFmpeg
-/// 3. Sets up structured logging with tracing
-/// 4. Configures Windows timer resolution for precise frame timing
-/// 5. Creates a job object to manage child processes (FFmpeg)
-/// 6. Loads configuration from disk or uses defaults
-/// 7. Starts the recording pipeline
-/// 8. Enters the main event loop handling hotkeys and tray events
-///
-/// # Exit Codes
-///
-/// The application exits with code 0 on normal termination.
-/// Restart is handled by spawning a new process before exit.
-///
-/// # Errors
-///
-/// Returns an error if critical initialization fails (FFmpeg, configuration, etc.).
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Initialize FFmpeg (SDK backend: linked libav; validate DLLs / CLI availability)
+    // Initialize FFmpeg (SDK backend: linked libav; validate runtime availability)
     liteclip::encode::init_ffmpeg()
         .map_err(anyhow::Error::from)
         .context("Failed to initialize FFmpeg")?;
@@ -125,20 +108,32 @@ async fn main() -> Result<()> {
 
     liteclip::output::saver::log_save_memory("app_start", None, None);
 
-    // Suppress all Vulkan loader output (prints directly to stderr from C code)
-    std::env::set_var("VK_LOADER_DEBUG", "none");
-    std::env::set_var("DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1", "1");
-    std::env::set_var("DISABLE_VULKAN_OBS_CAPTURE", "1");
-    // Disable Vulkan SDK validation layer for release-like behavior
-    std::env::set_var("VK_LAYER_PATH", "");
+    // Windows-specific Vulkan environment setup
+    #[cfg(windows)]
+    {
+        std::env::set_var("VK_LOADER_DEBUG", "none");
+        std::env::set_var("DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1", "1");
+        std::env::set_var("DISABLE_VULKAN_OBS_CAPTURE", "1");
+        std::env::set_var("VK_LAYER_PATH", "");
+    }
 
     // Initialize error/crash log file and panic hook
-    // Must happen before tracing subscriber init so the layer can be registered
     let config_dir = liteclip::paths::AppDirs::liteclip()
         .map(|d| d.config_dir)
         .unwrap_or_else(|_| {
-            std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string()))
+            // Fallback: use XDG config home on Linux, APPDATA on Windows
+            #[cfg(windows)]
+            {
+                std::path::PathBuf::from(
+                    std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string()),
+                )
                 .join("liteclip")
+            }
+            #[cfg(not(windows))]
+            {
+                let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+                std::path::PathBuf::from(home).join(".config").join("liteclip")
+            }
         });
     let (log_guard, file_log_layer) = liteclip::error_log::init_error_log_shared(&config_dir);
 
@@ -155,14 +150,7 @@ async fn main() -> Result<()> {
         .with(file_log_layer)
         .init();
 
-    // Timer resolution (timeBeginPeriod) is now managed by AppState:
-    // it is activated when recording starts and released when recording stops,
-    // so the system-wide 1ms interrupt is not held when the app is idle.
-
-    // Create a job object and assign the current process to it.
-    // This ensures any child processes like ffmpeg are grouped under
-    // the main app in Windows Task Manager and automatically killed
-    // when the main application exits.
+    // Windows: Create a job object for child process management
     #[cfg(windows)]
     {
         use windows::core::PCWSTR;
@@ -185,10 +173,9 @@ async fn main() -> Result<()> {
                     std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
                 );
                 let _ = AssignProcessToJobObject(job, GetCurrentProcess());
-                // We purposefully leak the job handle so it lives as long as the process.
                 let _ = job;
             } else {
-                warn!("Failed to create Job Object. Child processes won't be grouped in Task Manager.");
+                warn!("Failed to create Job Object. Child processes won't be grouped.");
             }
         }
     }
@@ -197,7 +184,7 @@ async fn main() -> Result<()> {
     println!("LiteClip v{}", version);
     info!("LiteClip {} starting", version);
 
-    // Load configuration from %APPDATA%/liteclip/liteclip.toml
+    // Load configuration
     let config = match Config::load().await {
         Ok(cfg) => {
             let config_path = Config::config_path()?;
@@ -210,25 +197,22 @@ async fn main() -> Result<()> {
         }
     };
 
-    // Validate configuration — clamps invalid values to safe ranges
     let mut config = config;
     config.validate();
 
-    // Log configuration summary
     info!(
-        "Config: {}s @ {} Mbps, {} FPS, codec=HEVC, encoder={:?}, preset={:?}, rc={:?}, q={:?}, replay-est={} MB, buffer-cap={} MB",
+        "Config: {}s @ {} Mbps, {} FPS, encoder={:?}, preset={:?}, rc={:?}, replay-est={} MB, buffer-cap={} MB",
         config.general.replay_duration_secs,
         config.video.bitrate_mbps,
         config.video.framerate,
         config.video.encoder,
         config.video.quality_preset,
         config.video.rate_control,
-        config.video.quality_value,
         config.estimated_replay_storage_mb(),
         config.effective_replay_memory_limit_mb()
     );
 
-    // Apply auto-start registry entry based on config
+    // Apply auto-start (Windows registry or XDG autostart)
     match liteclip::platform::autostart::set_autostart(config.general.auto_start_with_windows) {
         Ok(()) => info!(
             "Auto-start set to {}",
@@ -240,7 +224,6 @@ async fn main() -> Result<()> {
         info!("Game detection enabled");
     }
 
-    // Show welcome notification if not starting minimized
     if !config.general.start_minimised {
         info!("LiteClip is running in the system tray");
         info!("Right-click the tray icon to access settings");
@@ -276,7 +259,7 @@ async fn main() -> Result<()> {
     // Convert the crossbeam receiver to a tokio-compatible channel
     let (tokio_tx, mut tokio_rx) = tokio::sync::mpsc::channel::<liteclip::platform::AppEvent>(100);
 
-    // Persist config asynchronously with debounce so settings changes don't block the main event flow.
+    // Persist config asynchronously with debounce
     let (config_save_tx, mut config_save_rx) = tokio::sync::mpsc::unbounded_channel::<Config>();
     let config_save_task = tokio::spawn(async move {
         while let Some(mut latest_cfg) = config_save_rx.recv().await {
@@ -304,7 +287,7 @@ async fn main() -> Result<()> {
         }
     });
 
-    // Bridge: hotkey/tray crossbeam events -> tokio
+    // Bridge: crossbeam events -> tokio
     let tokio_tx_bridge = tokio_tx.clone();
     let event_bridge_handle = std::thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -319,7 +302,7 @@ async fn main() -> Result<()> {
         }
     });
 
-    // Initialize recording
+    // Start recording
     match app_state_blocking_try(&app_state, |s| s.start_recording()).await {
         Ok(()) => {
             let _ = platform_handle.update_recording_state(true);
@@ -336,188 +319,174 @@ async fn main() -> Result<()> {
     // Main event loop
     loop {
         tokio::select! {
-                    // Handle platform events (hotkeys and tray)
-                    event = tokio_rx.recv() => {
-                        let Some(event) = event else {
-                            info!("Event channel closed");
-                            break;
-                        };
-                                match event {
-                                    liteclip::platform::AppEvent::Hotkey(action) => {
-                                        match action {
-        liteclip::platform::HotkeyAction::SaveClip => {
-                                                info!("Hotkey: save clip");
-                                                spawn_save_clip_task(
-                                                    &app_state,
-                                                    &platform_handle,
-                                                    &save_in_progress,
-                                                    &game_detector,
-                                                )
-                                                .await;
-                                            }
-                                            liteclip::platform::HotkeyAction::ToggleRecording => {
-                                                info!("Hotkey: toggle recording");
-                                                match app_state_blocking_try(&app_state, |s| {
-                                                    if s.is_recording() {
-                                                        s.stop_recording().map(|_| false)
-                                                    } else {
-                                                        s.start_recording().map(|_| true)
-                                                    }
-                                                })
-                                                .await
-                                                {
-                                                    Ok(false) => {
-                                                        let _ = platform_handle.update_recording_state(false);
-                                                    }
-                                                    Ok(true) => {
-                                                        let _ = platform_handle.update_recording_state(true);
-                                                    }
-                                                    Err(e) => {
-                                                        error!("Failed to toggle recording: {}", e);
-                                                    }
-                                                }
-                                            }
-                                            liteclip::platform::HotkeyAction::OpenGallery => {
-                                                info!("Hotkey: open gallery");
-                                                liteclip::gui::show_gallery_gui(
-                                                    tokio_tx.clone(),
-                                                    config.clone(),
-                                                );
-                                            }
-                                        }
+            event = tokio_rx.recv() => {
+                let Some(event) = event else {
+                    info!("Event channel closed");
+                    break;
+                };
+                match event {
+                    liteclip::platform::AppEvent::Hotkey(action) => {
+                        match action {
+                            liteclip::platform::HotkeyAction::SaveClip => {
+                                info!("Hotkey: save clip");
+                                spawn_save_clip_task(
+                                    &app_state,
+                                    &platform_handle,
+                                    &save_in_progress,
+                                    &game_detector,
+                                )
+                                .await;
+                            }
+                            liteclip::platform::HotkeyAction::ToggleRecording => {
+                                info!("Hotkey: toggle recording");
+                                match app_state_blocking_try(&app_state, |s| {
+                                    if s.is_recording() {
+                                        s.stop_recording().map(|_| false)
+                                    } else {
+                                        s.start_recording().map(|_| true)
                                     }
-                                    liteclip::platform::AppEvent::Tray(tray_event) => {
-                                        match tray_event {
-        liteclip::platform::TrayEvent::SaveClip => {
-                                                info!("Tray: Save Clip selected");
-                                                spawn_save_clip_task(
-                                                    &app_state,
-                                                    &platform_handle,
-                                                    &save_in_progress,
-                                                    &game_detector,
-                                                )
-                                                .await;
-                                            }
-                                            liteclip::platform::TrayEvent::Exit => {
-                                                info!("Tray: Exit selected");
-                                                break;
-                                            }
-                                            liteclip::platform::TrayEvent::Restart => {
-                                                info!("Tray: Restart selected");
-                                                should_restart = true;
-                                                break;
-                                            }
-        liteclip::platform::TrayEvent::OpenSettings => {
-                                                 info!("Tray: Open Settings selected");
-                                                 match app_state_blocking(&app_state, |s| {
-                                                     s.level_monitor().clone()
-                                                 })
-                                                 .await
-                                                 {
-                                                     Ok(level_monitor) => {
-                                                         liteclip::gui::show_settings_gui(
-                                                             tokio_tx.clone(),
-                                                             Some(level_monitor),
-                                                             config.clone(),
-                                                             log_guard.clone(),
-                                                         );
-                                                     }
-                                                     Err(e) => error!("Failed to read app state for settings: {}", e),
-                                                 }
-                                             }
-                                             liteclip::platform::TrayEvent::OpenGallery => {
-                                                 info!("Tray: Open Gallery selected");
-                                                 liteclip::gui::show_gallery_gui(
-                                                     tokio_tx.clone(),
-                                                     config.clone(),
-                                                 );
-                                             }
-                                            _ => {
-                                                // Other tray events are not used (StartRecording, StopRecording,
-                                                // ToggleRecording)
-                                            }
-                                        }
+                                })
+                                .await
+                                {
+                                    Ok(false) => {
+                                        let _ = platform_handle.update_recording_state(false);
                                     }
-                                    liteclip::platform::AppEvent::Quit => {
-                                        info!("Quit signal received");
-                                        break;
+                                    Ok(true) => {
+                                        let _ = platform_handle.update_recording_state(true);
                                     }
-        liteclip::platform::AppEvent::Restart => {
-                                        info!("Restart signal received");
-                                        should_restart = true;
-                                        break;
-                                    }
-                                    liteclip::platform::AppEvent::ConfigUpdated(new_config) => {
-                                        info!("ConfigUpdated event received from settings GUI");
-                                        let cfg = (*new_config).clone();
-                                        let cfg_for_apply = cfg.clone();
-                                        match app_state_blocking_try(&app_state, move |s| {
-                                            let needs_hotkey_reregister = s.apply_config(cfg_for_apply)?;
-                                            Ok(needs_hotkey_reregister)
-                                        })
-                                        .await
-                                        {
-                                            Ok(needs_hotkey_reregister) => {
-                                                if needs_hotkey_reregister {
-                                                    match app_state_blocking(&app_state, |s| {
-                                                        HotkeyConfig::from(s.config())
-                                                    })
-                                                    .await
-                                                    {
-                                                        Ok(hk) => {
-                                                            if let Err(e) =
-                                                                platform_handle.re_register_hotkeys(hk)
-                                                            {
-                                                                error!("Failed to re-register hotkeys: {}", e);
-                                                            }
-                                                        }
-                                                        Err(e) => error!("Failed to read hotkey config: {}", e),
-                                                    }
-                                                }
-                                                let _ = platform_handle.update_recording_state(true);
-                                                config = cfg;
-                                                if let Err(e) = config_save_tx.send(config.clone()) {
-                                                    error!("Failed to queue config persistence: {}", e);
-                                                }
-                                            }
-                                            Err(e) => {
-                                                error!("Failed to apply config: {}", e);
-                                            }
-                                        }
+                                    Err(e) => {
+                                        error!("Failed to toggle recording: {}", e);
                                     }
                                 }
-                    }
-
-                    _ = pipeline_health_interval.tick() => {
-                        match app_state_blocking_try(&app_state, |s| s.enforce_pipeline_health())
-                            .await
-                        {
-                            Ok(Some(reason)) => {
-                                error!("Recording stopped due to fatal pipeline error: {}", reason);
-                                let _ = platform_handle.update_recording_state(false);
                             }
-                            Ok(None) => {}
-                            Err(e) => {
-                                error!("Failed to enforce pipeline health: {}", e);
+                            liteclip::platform::HotkeyAction::OpenGallery => {
+                                info!("Hotkey: open gallery");
+                                open_gallery(&tokio_tx, &config);
                             }
                         }
                     }
-
-                    // Handle Ctrl+C
-                    _ = tokio::signal::ctrl_c() => {
-                        info!("Ctrl+C received");
+                    liteclip::platform::AppEvent::Tray(tray_event) => {
+                        match tray_event {
+                            liteclip::platform::TrayEvent::SaveClip => {
+                                info!("Tray: Save Clip selected");
+                                spawn_save_clip_task(
+                                    &app_state,
+                                    &platform_handle,
+                                    &save_in_progress,
+                                    &game_detector,
+                                )
+                                .await;
+                            }
+                            liteclip::platform::TrayEvent::Exit => {
+                                info!("Tray: Exit selected");
+                                break;
+                            }
+                            liteclip::platform::TrayEvent::Restart => {
+                                info!("Tray: Restart selected");
+                                should_restart = true;
+                                break;
+                            }
+                            liteclip::platform::TrayEvent::OpenSettings => {
+                                info!("Tray: Open Settings selected");
+                                match app_state_blocking(&app_state, |s| {
+                                    s.level_monitor().clone()
+                                })
+                                .await
+                                {
+                                    Ok(level_monitor) => {
+                                        liteclip::gui::show_settings_gui(
+                                            tokio_tx.clone(),
+                                            Some(level_monitor),
+                                            config.clone(),
+                                            log_guard.clone(),
+                                        );
+                                    }
+                                    Err(e) => error!("Failed to read app state for settings: {}", e),
+                                }
+                            }
+                            liteclip::platform::TrayEvent::OpenGallery => {
+                                info!("Tray: Open Gallery selected");
+                                open_gallery(&tokio_tx, &config);
+                            }
+                            _ => {}
+                        }
+                    }
+                    liteclip::platform::AppEvent::Quit => {
+                        info!("Quit signal received");
                         break;
                     }
+                    liteclip::platform::AppEvent::Restart => {
+                        info!("Restart signal received");
+                        should_restart = true;
+                        break;
+                    }
+                    liteclip::platform::AppEvent::ConfigUpdated(new_config) => {
+                        info!("ConfigUpdated event received from settings GUI");
+                        let cfg = (*new_config).clone();
+                        let cfg_for_apply = cfg.clone();
+                        match app_state_blocking_try(&app_state, move |s| {
+                            let needs_hotkey_reregister = s.apply_config(cfg_for_apply)?;
+                            Ok(needs_hotkey_reregister)
+                        })
+                        .await
+                        {
+                            Ok(needs_hotkey_reregister) => {
+                                if needs_hotkey_reregister {
+                                    match app_state_blocking(&app_state, |s| {
+                                        HotkeyConfig::from(s.config())
+                                    })
+                                    .await
+                                    {
+                                        Ok(hk) => {
+                                            if let Err(e) =
+                                                platform_handle.re_register_hotkeys(hk)
+                                            {
+                                                error!("Failed to re-register hotkeys: {}", e);
+                                            }
+                                        }
+                                        Err(e) => error!("Failed to read hotkey config: {}", e),
+                                    }
+                                }
+                                let _ = platform_handle.update_recording_state(true);
+                                config = cfg;
+                                if let Err(e) = config_save_tx.send(config.clone()) {
+                                    error!("Failed to queue config persistence: {}", e);
+                                }
+                            }
+                            Err(e) => {
+                                error!("Failed to apply config: {}", e);
+                            }
+                        }
+                    }
                 }
+            }
+
+            _ = pipeline_health_interval.tick() => {
+                match app_state_blocking_try(&app_state, |s| s.enforce_pipeline_health())
+                    .await
+                {
+                    Ok(Some(reason)) => {
+                        error!("Recording stopped due to fatal pipeline error: {}", reason);
+                        let _ = platform_handle.update_recording_state(false);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        error!("Failed to enforce pipeline health: {}", e);
+                    }
+                }
+            }
+
+            // Handle Ctrl+C
+            _ = tokio::signal::ctrl_c() => {
+                info!("Ctrl+C received");
+                break;
+            }
+        }
     }
 
     // Cleanup
     info!("Shutting down (should_restart={})", should_restart);
 
-    // Restart logic moved to the very end to ensure all resources are released.
-
-    // Signal platform thread to quit first — this drops the tray icon immediately
-    // giving the user instant visual feedback that Exit/Restart was acknowledged.
     info!("Stopping platform thread (quit signal)...");
     if let Err(e) = platform_handle.quit() {
         warn!("Failed to send quit to platform thread: {}", e);
@@ -541,40 +510,42 @@ async fn main() -> Result<()> {
         Err(e) => warn!("Error stopping recording: {}", e),
     }
 
-    // Wait for platform thread (should be quick; we sent Quit above).
+    // Wait for platform thread
     platform_handle.join().ok();
 
-    // Drop the tokio sender to signal the event bridge to stop
     drop(tokio_tx);
 
-    // Drain and persist any pending config changes before full shutdown.
     drop(config_save_tx);
     if let Err(e) = config_save_task.await {
         warn!("Config persistence task join error: {}", e);
     }
 
-    // Join the event bridge thread
     let _ = event_bridge_handle.join();
     info!("Event bridge thread joined");
 
-    // Shutdown GUI manager to release static channel
     liteclip::gui::shutdown_gui();
 
     let _ = shutdown_done_tx.send(());
     info!("LiteClip stopped");
 
     // For restart: spawn the new process after everything else is cleaned up
-    // to avoid resource conflicts (GPU, Audio, Tray icon, etc.)
     if should_restart {
         info!("Spawning new instance for restart...");
         match std::env::current_exe() {
             Ok(current_exe) => {
                 let args: Vec<String> = std::env::args().skip(1).collect();
-                match Command::new(&current_exe)
-                    .args(&args)
-                    .creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB)
-                    .spawn()
-                {
+
+                #[cfg(windows)]
+                let mut cmd = std::process::Command::new(&current_exe);
+                #[cfg(windows)]
+                cmd.args(&args).creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB);
+
+                #[cfg(not(windows))]
+                let mut cmd = std::process::Command::new(&current_exe);
+                #[cfg(not(windows))]
+                cmd.args(&args);
+
+                match cmd.spawn() {
                     Ok(_) => info!("New instance spawned successfully"),
                     Err(e) => error!("Failed to spawn new instance: {}", e),
                 }
@@ -583,8 +554,6 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Use process::exit for a clean, fast termination — avoids potential hangs
-    // in tokio runtime teardown or lingering async drop paths.
     std::process::exit(0);
 }
 
@@ -650,4 +619,17 @@ async fn spawn_save_clip_task(
 
         save_in_progress_clone.store(false, Ordering::Release);
     });
+}
+
+/// Open the gallery window, if the ffmpeg feature is available.
+fn open_gallery(tokio_tx: &tokio::sync::mpsc::Sender<liteclip::platform::AppEvent>, config: &Config) {
+    #[cfg(feature = "ffmpeg")]
+    {
+        liteclip::gui::show_gallery_gui(tokio_tx.clone(), config.clone());
+    }
+    #[cfg(not(feature = "ffmpeg"))]
+    {
+        let _ = (tokio_tx, config);
+        warn!("Gallery requires the ffmpeg feature to be enabled");
+    }
 }

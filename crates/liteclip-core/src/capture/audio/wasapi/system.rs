@@ -157,14 +157,14 @@ impl WasapiSystemCapture {
                 .context("Failed to create MMDeviceEnumerator")?;
 
         // Log all available render devices
-        crate::capture::audio::device_info::log_all_render_devices(&enumerator);
+        crate::capture::audio::wasapi::device_info::log_all_render_devices(&enumerator);
 
         let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }
             .or_else(|_| unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) })
             .context("Failed to get default render endpoint for loopback capture")?;
 
         // Log which device was selected for loopback
-        crate::capture::audio::device_info::log_device(
+        crate::capture::audio::wasapi::device_info::log_device(
             "Selected system audio device (loopback)",
             &device,
         );

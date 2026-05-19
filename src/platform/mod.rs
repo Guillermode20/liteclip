@@ -1,29 +1,20 @@
 //! Platform Abstraction Layer
 //!
-//! This module provides Windows-specific integration for the application,
-//! including global hotkeys, system tray, and autostart management.
+//! Provides platform-specific integration: global hotkeys, system tray, autostart.
 //!
-//! # Architecture
+//! ## Windows
+//! The platform logic runs on a dedicated Windows thread using a hidden HWND message loop.
+//! Win32 hotkeys and tray icons are tied to a window's message queue.
 //!
-//! The platform logic runs on a dedicated Windows thread using a hidden HWND
-//! message loop. This is required because Win32 hotkeys and tray icons are
-//! tied to a window's message queue.
-//!
-//! # Components
-//!
-//! - **Hotkeys**: Global keyboard shortcuts (Save Clip, Toggle Recording).
-//! - **Tray**: System tray icon with context menu and status updates.
-//! - **Message Loop**: The core Win32 event loop that processes UI events.
-//! - **Autostart**: Logic for registering the app to run on Windows startup.
+//! ## Linux
+//! X11 uses XGrabKey for global hotkeys. Wayland uses xdg-desktop-portal GlobalShortcuts.
+//! Tray uses tray-icon crate with GTK/libappindicator. Autostart uses XDG autostart .desktop files.
 
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender};
 use std::sync::Arc;
 
-pub mod autostart;
-pub mod hotkeys;
-pub mod msg_loop;
-pub mod tray;
+// ─── Platform-independent types ────────────────────────────────────────────
 
 /// Commands that can be sent to the platform thread
 #[derive(Debug, Clone)]
@@ -151,12 +142,27 @@ impl Drop for PlatformHandle {
     }
 }
 
-/// Spawn the platform message loop thread with hotkey configuration
-///
-/// Returns a [`PlatformHandle`] containing the thread handle and command sender,
-/// along with a receiver for [`AppEvent`]s from the platform thread.
-pub fn spawn_platform_thread(
-    hotkey_config: HotkeyConfig,
-) -> Result<(PlatformHandle, Receiver<AppEvent>)> {
-    msg_loop::spawn_platform_thread(hotkey_config)
-}
+// ─── Platform-specific implementations ─────────────────────────────────────
+
+#[cfg(windows)]
+mod win32;
+#[cfg(windows)]
+mod hotkeys;
+
+// tray-icon is cross-platform (no Win32 dependencies)
+pub mod tray;
+
+// autostart is cross-platform (already has cfg guards internally)
+pub mod autostart;
+
+#[cfg(windows)]
+pub use win32::spawn_platform_thread;
+#[cfg(windows)]
+pub use win32::parse_hotkey;
+
+#[cfg(target_os = "linux")]
+mod linux_impl;
+#[cfg(target_os = "linux")]
+pub use linux_impl::spawn_platform_thread;
+#[cfg(target_os = "linux")]
+pub use linux_impl::parse_hotkey;

@@ -40,7 +40,7 @@ pub struct RecordingPipeline {
     /// Capture backend instance.
     capture: Option<Box<dyn CaptureBackend>>,
     /// Audio capture manager.
-    audio_manager: Option<crate::capture::audio::WasapiAudioManager>,
+    audio_manager: Option<crate::capture::audio::PlatformAudioManager>,
     /// Audio forwarding thread handle (for lifecycle management).
     audio_forward_handle: Option<AudioForwardHandle>,
     /// Current lifecycle state.
@@ -74,10 +74,11 @@ impl RecordingPipeline {
 
     /// Creates a new RecordingPipeline with default factories.
     ///
-    /// Uses DXGI capture and FFmpeg encoder on Windows.
+    /// Uses platform-specific capture (DXGI on Windows, X11/Wayland on Linux)
+    /// and FFmpeg encoder.
     pub fn with_defaults() -> Self {
         Self::new(
-            Box::new(crate::capture::DxgiCaptureFactory),
+            crate::capture::create_platform_capture_factory(),
             Box::new(crate::encode::DefaultEncoderFactory),
         )
     }

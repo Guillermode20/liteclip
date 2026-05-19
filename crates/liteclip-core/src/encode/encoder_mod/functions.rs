@@ -115,7 +115,17 @@ fn resolve_encoder_config(config: &EncoderConfig) -> EncodeResult<ResolvedEncode
             info!("No hardware encoder detected, falling back to software encoder (libx265)");
             resolved.encoder_type = crate::config::EncoderType::Software;
         } else {
+            #[cfg(feature = "ffmpeg")]
             apply_auto_encoder_selection(&mut resolved, detected_encoder);
+            #[cfg(not(feature = "ffmpeg"))]
+            {
+                resolved.encoder_type = match detected_encoder {
+                    HardwareEncoder::Nvenc => crate::config::EncoderType::Nvenc,
+                    HardwareEncoder::Amf => crate::config::EncoderType::Amf,
+                    HardwareEncoder::Qsv => crate::config::EncoderType::Qsv,
+                    HardwareEncoder::None => crate::config::EncoderType::Software,
+                };
+            }
             info!("Auto-detected encoder: {:?}", resolved.encoder_type);
         }
     }
@@ -132,6 +142,7 @@ fn resolve_encoder_config(config: &EncoderConfig) -> EncodeResult<ResolvedEncode
         }
     };
 
+    #[cfg(feature = "ffmpeg")]
     ensure_requested_encoder_available(ty)?;
     Ok(encoder_fields_to_resolved(resolved, ty))
 }
@@ -250,11 +261,13 @@ fn probe_encoder_available(encoder_name: &str) -> bool {
     }
 }
 
-/// Lightweight GPU vendor pre-check via DXGI adapter enumeration.
+/// Lightweight GPU vendor pre-check.
 ///
-/// Checks if any DXGI adapter has the given PCI vendor ID. This avoids
-/// the overhead of a full FFmpeg encoder probe (which creates D3D11 devices
-/// and opens encoder contexts) when the vendor's GPU is not present.
+/// ## Windows
+/// Uses DXGI adapter enumeration to check for a GPU vendor.
+///
+/// ## Linux
+/// Reads `/sys/class/drm/` to identify GPU vendors via PCI IDs.
 ///
 /// Vendor IDs:
 /// - NVIDIA: 0x10DE
@@ -275,12 +288,43 @@ fn has_gpu_vendor(vendor_id: u32) -> bool {
         };
         index += 1;
 
-        // SAFETY: GetDesc1 returns DXGI_ADAPTER_DESC1 which contains VendorId.
         let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
             continue;
         };
         if desc.VendorId == vendor_id {
             return true;
+        }
+    }
+    false
+}
+
+/// Linux GPU vendor detection via `/sys/class/drm/`.
+#[cfg(target_os = "linux")]
+fn has_gpu_vendor(vendor_id: u32) -> bool {
+    let drm_dir = std::path::Path::new("/sys/class/drm");
+    if !drm_dir.exists() {
+        return false;
+    }
+
+    let entries = match std::fs::read_dir(drm_dir) {
+        Ok(e) => e,
+        Err(_) => return false,
+    };
+
+    // GPU vendor PCI ID prefixes from /sys/class/drm/*/device/vendor
+    for entry in entries.flatten() {
+        let vendor_path = entry.path().join("device").join("vendor");
+        if let Ok(vendor_str) = std::fs::read_to_string(&vendor_path) {
+            let vendor_str = vendor_str.trim();
+            // Format is "0x10de" or "0x1002" etc.
+            if let Ok(vendor) = u32::from_str_radix(
+                vendor_str.strip_prefix("0x").unwrap_or(vendor_str),
+                16,
+            ) {
+                if vendor == vendor_id {
+                    return true;
+                }
+            }
         }
     }
     false
@@ -331,7 +375,6 @@ pub fn detect_hardware_encoder() -> HardwareEncoder {
     HardwareEncoder::None
 }
 
-#[cfg(feature = "ffmpeg")]
 pub(super) fn apply_auto_encoder_selection(
     config: &mut EncoderConfig,
     detected_encoder: HardwareEncoder,

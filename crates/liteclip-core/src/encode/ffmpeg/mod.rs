@@ -34,12 +34,14 @@
 //! on contributor or reviewer manual testing.
 
 pub mod amf;
+#[cfg(windows)]
 pub mod context;
 pub mod nvenc;
 pub mod options;
 pub mod qsv;
 pub mod software;
 
+#[cfg(windows)]
 use self::context::D3d11HardwareContext;
 use super::{EncodedPacket, Encoder, ResolvedEncoderConfig, ResolvedEncoderType, StreamType};
 use crate::encode::{EncodeError, EncodeResult};
@@ -69,9 +71,10 @@ pub struct FfmpegEncoder {
     scaler: Option<ffmpeg::software::scaling::Context>,
     src_frame: Option<ffmpeg::util::frame::video::Video>,
     dst_frame: Option<ffmpeg::util::frame::video::Video>,
-    hw_context: Option<D3d11HardwareContext>,
     last_input_res: (u32, u32),
     pending_packet_timestamps: VecDeque<i64>,
+    #[cfg(windows)]
+    hw_context: Option<D3d11HardwareContext>,
     /// [`Arc::as_ptr`] of the last captured GPU frame (DXGI duplicate / static scene fast path).
     last_gpu_frame_arc_ptr: Option<usize>,
     /// Bitstream template from the last real encode: reused when the GPU frame is unchanged.
@@ -149,6 +152,7 @@ impl FfmpegEncoder {
             scaler: None,
             src_frame: None,
             dst_frame: None,
+            #[cfg(windows)]
             hw_context: None,
             last_input_res: (0, 0),
             pending_packet_timestamps: VecDeque::with_capacity(64),
@@ -232,9 +236,13 @@ impl Encoder for FfmpegEncoder {
             None => false,
         };
         let needs_transport_reinit = if can_use_gpu {
-            self.hw_context.is_none()
+            #[cfg(windows)]
+            { self.hw_context.is_none() }
         } else {
-            self.hw_context.is_some()
+            #[cfg(windows)]
+            { self.hw_context.is_some() }
+            #[cfg(not(windows))]
+            { false }
         };
 
         if self.encoder.is_none()
@@ -264,7 +272,8 @@ impl Encoder for FfmpegEncoder {
                         self.config.encoder_type
                     );
                 }
-                self.hw_context = None;
+                #[cfg(windows)]
+                { self.hw_context = None; }
                 self.init_encoder(frame.resolution.0, frame.resolution.1)?;
             } else {
                 // No GPU frame or GPU transport not supported
@@ -273,7 +282,8 @@ impl Encoder for FfmpegEncoder {
                         "GPU frame transport unavailable for current frame; reinitializing encoder for CPU input"
                     );
                 }
-                self.hw_context = None;
+                #[cfg(windows)]
+                { self.hw_context = None; }
                 self.init_encoder(frame.resolution.0, frame.resolution.1)?;
             }
         }

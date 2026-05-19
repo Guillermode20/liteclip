@@ -1,43 +1,23 @@
 //! Screen and Audio Capture Engine
 //!
-//! This module provides capture functionality for screen content via DXGI
-//! Desktop Duplication and audio via WASAPI.
+//! This module provides capture functionality for screen content.
 //!
 //! # Architecture
 //!
-//! ## Video Capture (DXGI)
+//! ## Windows
+//! - **Video Capture**: DXGI Desktop Duplication with GPU-accelerated capture
+//! - **Audio Capture**: WASAPI loopback and microphone capture
 //!
-//! DXGI Desktop Duplication provides GPU-accelerated screen capture with
-//! minimal overhead. The capture runs on a dedicated thread and produces
-//! frames at the configured framerate.
-//!
-//! Key features:
-//! - Zero-copy GPU texture capture for hardware encoders
-//! - D3D11 Video Processor BGRA→NV12 when available for hardware encoders
-//! - Encoder-side resize when configured output size differs from the desktop
-//! - CPU readback fallback for software encoding
-//!
-//! ## Audio Capture (WASAPI)
-//!
-//! WASAPI captures system audio and microphone input with low latency.
-//! Multiple audio streams are mixed together before encoding.
+//! ## Linux
+//! - **Video Capture**: X11 (XSHM/XCB) or Wayland (PipeWire via xdg-desktop-portal)
+//! - **Audio Capture**: ALSA / PipeWire capture
 //!
 //! # Key Types
 //!
 //! - [`CaptureConfig`] - Configuration for screen capture
 //! - [`CapturedFrame`] - A captured video frame with CPU and/or GPU data
 //! - [`CaptureBackend`] - Trait for capture implementations
-//! - [`DxgiCapture`] - DXGI Desktop Duplication implementation
-//!
-//! # Example
-//!
-//! ```no_run
-//! use liteclip_core::capture::CaptureConfig;
-//!
-//! let mut config = CaptureConfig::default();
-//! config.target_fps = 60;
-//! config.target_resolution = Some((1920, 1080));
-//! ```
+//! - [`CaptureFactory`] - Trait for creating capture backends
 
 use anyhow::Result;
 use crossbeam_channel::Receiver;
@@ -49,27 +29,37 @@ pub use crate::media::{CapturedFrame, D3d11Frame, D3d11TexturePoolItem, GpuTextu
 pub use crate::media::CapturedFrame;
 
 pub mod audio;
-pub mod backpressure;
-pub mod dxgi;
 pub mod error;
 
-pub use dxgi::{detect_display_resolution, DxgiCapture, DxgiCaptureFactory};
 pub use error::{CaptureError, CaptureResult};
+
+// Platform-specific capture modules
+#[cfg(windows)]
+pub mod dxgi;
+#[cfg(windows)]
+pub use dxgi::{detect_display_resolution, DxgiCapture, DxgiCaptureFactory};
+
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{detect_display_resolution, LinuxCapture, LinuxCaptureFactory};
+
+/// Create a platform-appropriate capture factory.
+pub fn create_platform_capture_factory() -> Box<dyn CaptureFactory> {
+    #[cfg(windows)]
+    {
+        Box::new(DxgiCaptureFactory)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(LinuxCaptureFactory)
+    }
+}
 
 /// Configuration for screen capture.
 ///
 /// Controls capture behavior including framerate, output selection, and
 /// resolution handling.
-///
-/// # Example
-///
-/// ```ignore
-/// use liteclip_core::capture::CaptureConfig;
-///
-/// let mut config = CaptureConfig::default();
-/// config.target_fps = 60;
-/// config.target_resolution = Some((1920, 1080));
-/// ```
 #[derive(Debug, Clone)]
 pub struct CaptureConfig {
     /// Target frames per second for capture.
@@ -112,10 +102,6 @@ impl From<&crate::config::Config> for CaptureConfig {
 /// Capture backend trait for video capture implementations.
 ///
 /// Implementations must be `Send` to allow capture on a dedicated thread.
-///
-/// # Implementors
-///
-/// - [`DxgiCapture`] - DXGI Desktop Duplication for Windows screen capture
 pub trait CaptureBackend: Send + 'static {
     /// Start capturing frames with the given configuration.
     ///
@@ -149,7 +135,7 @@ pub trait CaptureBackend: Send + 'static {
 /// Factory trait for creating capture backend instances.
 ///
 /// This abstraction allows dependency injection for testing and
-/// supports alternative capture backends (e.g., Vulkan, Linux).
+/// supports alternative capture backends (e.g., DXGI, X11, PipeWire).
 ///
 /// # Thread Safety
 ///

@@ -1,48 +1,44 @@
-//! WASAPI Audio Capture
+//! Audio Capture
 //!
-//! This module implements audio capture using Windows Audio Session API (WASAPI).
+//! Provides system audio and microphone capture for recording.
 //!
-//! # Features
+//! ## Windows
+//! Uses WASAPI loopback for system audio and WASAPI capture for microphone.
 //!
-//! - **System Audio Capture**: Loopback mode captures all system audio
-//! - **Microphone Capture**: Direct capture from microphone device
-//! - **Audio Mixing**: Combines system and mic audio with volume control
-//! - **Noise Suppression**: Optional adaptive hiss gate to reduce low-level noise
-//!
-//! # Architecture
-//!
-//! Audio capture runs on dedicated threads:
-//!
-//! 1. **System Audio Thread**: WASAPI loopback capture
-//! 2. **Microphone Thread**: WASAPI capture device
-//! 3. **Mixer Thread**: Combines and processes audio streams
-//!
-//! # Key Types
-//!
-//! - `AudioManager` - Orchestrates audio capture threads
-//! - `SystemAudioCapture` - System audio loopback capture
-//! - `MicCapture` - Microphone capture
-//! - `AudioMixer` - Combines multiple audio streams
-//!
-//! # Example
-//!
-//! ```no_run
-//! use liteclip_core::capture::audio::WasapiAudioManager;
-//! use liteclip_core::config::AudioConfig;
-//!
-//! let manager = WasapiAudioManager::new();
-//! // manager.start(&audio_config).unwrap();
-//! ```
+//! ## Linux
+//! Uses ALSA or PipeWire for system audio and microphone capture.
 
-pub mod device_info;
 pub mod level_monitor;
-pub mod manager;
-pub mod mic;
 pub mod mixer;
-pub mod system;
+
+// Audio device info (platform-specific)
+#[cfg(windows)]
+pub mod device_info;
+#[cfg(not(windows))]
+#[path = "device_info_stub.rs"]
+pub mod device_info;
 
 pub use level_monitor::AudioLevelMonitor;
-pub use manager::WasapiAudioManager;
-pub use mic::WasapiMicCapture;
 pub use mixer::AudioMixer;
-pub use system::WasapiSystemCapture;
+
+// Platform-specific audio capture
+#[cfg(windows)]
+pub mod wasapi;
+#[cfg(windows)]
+pub use wasapi::WasapiAudioManager;
+#[cfg(windows)]
+pub use wasapi::WasapiMicCapture;
+#[cfg(windows)]
+pub use wasapi::WasapiSystemCapture;
+
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::LinuxAudioManager;
+
+/// Platform-agnostic audio manager type alias.
+/// Resolves to the platform-specific audio manager.
+#[cfg(windows)]
+pub type PlatformAudioManager = WasapiAudioManager;
+#[cfg(target_os = "linux")]
+pub type PlatformAudioManager = LinuxAudioManager;

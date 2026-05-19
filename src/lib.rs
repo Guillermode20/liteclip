@@ -11,11 +11,20 @@ pub use liteclip_core::{
     quality_contracts, runtime_budget, ReplayEngine,
 };
 
-pub mod detection;
 pub mod error_log;
 pub mod gui;
-pub mod platform;
 pub mod updater;
+
+// Platform-specific modules
+#[cfg(windows)]
+pub mod platform;
+#[cfg(windows)]
+pub mod detection;
+
+#[cfg(target_os = "linux")]
+pub mod platform;
+#[cfg(target_os = "linux")]
+pub mod detection;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "20260519144402-crates-io-v1-crates-ffmpeg-next",
+  "url": "https://crates.io/api/v1/crates/ffmpeg-next",
+  "requestedFormat": "markdown",
+  "fetchedAt": "2026-05-19T13:44:02.913Z",
+  "contentType": "application/json",
+  "responseBytes": 158699,
+  "paths": {
+    "artifactDir": "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next",
+    "rawPath": "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/response.json"
+  },
+  "recommendedRead": {
+    "path": "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/response.json",
+    "pathDisplay": ".pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/response.json",
+    "kind": "raw-text",
+    "lineCount": 1,
+    "tokenEstimate": 39675
+  },
+  "converter": {
+    "name": "markitdown",
+    "success": false,
+    "error": "MarkItDown conversion failed or is unavailable on this machine.",
+    "attempts": [
+      {
+        "command": "/home/whick/.local/bin/markitdown",
+        "args": [
+          "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/response.json",
+          "-o",
+          "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/content.md"
+        ],
+        "code": 1,
+        "killed": false,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "command": "markitdown",
+        "args": [
+          "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/response.json",
+          "-o",
+          "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/content.md"
+        ],
+        "code": 1,
+        "killed": false,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "command": "python3",
+        "args": [
+          "-m",
+          "markitdown",
+          "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/response.json",
+          "-o",
+          "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/content.md"
+        ],
+        "code": 1,
+        "killed": false,
+        "stdout": "",
+        "stderr": "/usr/bin/python3: No module named markitdown"
+      },
+      {
+        "command": "python",
+        "args": [
+          "-m",
+          "markitdown",
+          "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/response.json",
+          "-o",
+          "/var/home/whick/Coding/liteclip/.pi/fetch/20260519144402-crates-io-v1-crates-ffmpeg-next/content.md"
+        ],
+        "code": 1,
+        "killed": false,
+        "stdout": "",
+        "stderr": "/usr/bin/python: No module named markitdown"
+      }
+    ]
+  }
+}
